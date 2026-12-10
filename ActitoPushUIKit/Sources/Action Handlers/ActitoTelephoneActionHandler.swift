@@ -12,7 +12,15 @@ public class ActitoTelephoneActionHandler: ActitoBaseActionHandler {
             let url = URL(string: target),
             UIApplication.shared.canOpenURL(url)
         {
-            UIApplication.shared.open(url, options: [:]) { _ in
+            UIApplication.shared.open(url, options: [:]) { success in
+                guard success else {
+                    Task { @MainActor in
+                        Actito.shared.pushUI().delegate?.actito(Actito.shared.pushUI(), didFailToExecuteAction: self.action, for: self.notification, error: ActionError.notSupported)
+                    }
+
+                    return
+                }
+
                 DispatchQueue.main.async {
                     Actito.shared.pushUI().delegate?.actito(Actito.shared.pushUI(), didExecuteAction: self.action, for: self.notification)
                 }
