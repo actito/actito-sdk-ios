@@ -8,6 +8,11 @@
 - Fix In-App Message presentation view hierarchy
 - Fix callback action Liquid Glass UI when action requests keyboard and camera
 - Fix action replies sending an empty message
+- Fix duplicated presentation events for URL, Web View, Video and Pass notifications
+- Report `didPresentNotification` for Web View and Video notifications after their content loads
+- Fix `didFinishPresentingNotification` being reported while a notification is covered by an action
+- Report failures when a URL scheme notification, or an app, browser or telephone action, cannot open its URL
+- Report failures when a callback action is missing camera, microphone or photo library permissions
 
 ## 5.3.0
 
