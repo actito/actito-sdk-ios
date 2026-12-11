@@ -20,13 +20,14 @@ public class ActitoWebViewController: ActitoBaseNotificationViewController {
     override public func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
 
+        guard isBeingClosed else {
+            webView.pauseAllMediaPlayback()
+            return
+        }
+
         // NOTE: Loading a blank view to prevent the videos from continuing
         // playing after dismissing the view controller.
         webView.load(URLRequest(url: URL(string: "about:blank")!))
-
-        DispatchQueue.main.async {
-            Actito.shared.pushUI().delegate?.actito(Actito.shared.pushUI(), didFinishPresentingNotification: self.notification)
-        }
     }
 
     private func configureWebView() {
@@ -61,7 +62,7 @@ public class ActitoWebViewController: ActitoBaseNotificationViewController {
     }
 
     private func setupContent() {
-        guard let content = notification.content.first else {
+        guard let content = notification.content.first, let html = content.data as? String else {
             DispatchQueue.main.async {
                 Actito.shared.pushUI().delegate?.actito(Actito.shared.pushUI(), didFailToPresentNotification: self.notification)
             }
@@ -69,16 +70,10 @@ public class ActitoWebViewController: ActitoBaseNotificationViewController {
             return
         }
 
-        let html = content.data as! String
-
         if let bundleId = Bundle.main.bundleIdentifier, let referrerUrl = URL(string: "https://\(bundleId)".lowercased()) {
-            webView.loadHTMLString(html, baseURL: referrerUrl)
+            initialNavigation = webView.loadHTMLString(html, baseURL: referrerUrl)
         } else {
-            webView.loadHTMLString(html, baseURL: nil)
-        }
-
-        DispatchQueue.main.async {
-            Actito.shared.pushUI().delegate?.actito(Actito.shared.pushUI(), didPresentNotification: self.notification)
+            initialNavigation = webView.loadHTMLString(html, baseURL: nil)
         }
 
         // Check if we should show any possible actions
@@ -89,7 +84,25 @@ public class ActitoWebViewController: ActitoBaseNotificationViewController {
 }
 
 extension ActitoWebViewController: WKNavigationDelegate, WKUIDelegate {
-    public func webView(_: WKWebView, didFail _: WKNavigation!, withError _: Error) {
+    public func webView(_: WKWebView, didFinish navigation: WKNavigation!) {
+        guard consumeInitialNavigation(navigation) else { return }
+
+        Task { @MainActor in
+            Actito.shared.pushUI().delegate?.actito(Actito.shared.pushUI(), didPresentNotification: self.notification)
+        }
+    }
+
+    public func webView(_: WKWebView, didFail navigation: WKNavigation!, withError _: Error) {
+        guard consumeInitialNavigation(navigation) else { return }
+
+        Task { @MainActor in
+            Actito.shared.pushUI().delegate?.actito(Actito.shared.pushUI(), didFailToPresentNotification: self.notification)
+        }
+    }
+
+    public func webView(_: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError _: Error) {
+        guard consumeInitialNavigation(navigation) else { return }
+
         DispatchQueue.main.async {
             Actito.shared.pushUI().delegate?.actito(Actito.shared.pushUI(), didFailToPresentNotification: self.notification)
         }

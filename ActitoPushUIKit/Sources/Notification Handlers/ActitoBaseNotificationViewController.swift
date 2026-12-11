@@ -5,9 +5,14 @@
 import ActitoKit
 import ActitoUtilitiesKit
 import UIKit
+import WebKit
 
 public class ActitoBaseNotificationViewController: UIViewController {
     internal var notification: ActitoNotification!
+
+    internal var initialNavigation: WKNavigation?
+
+    private var hasFinishedPresenting = false
 
     public private(set) var theme: ActitoOptions.Theme?
 
@@ -34,6 +39,44 @@ public class ActitoBaseNotificationViewController: UIViewController {
         } else {
             view.backgroundColor = .systemBackground
         }
+    }
+
+    override public func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+
+        if isBeingClosed {
+            finishPresenting()
+        }
+    }
+
+    internal var isBeingClosed: Bool {
+        isBeingDismissed
+            || isMovingFromParent
+            || navigationController?.isBeingDismissed == true
+            || navigationController?.isMovingFromParent == true
+    }
+
+    internal func finishPresenting() {
+        guard !hasFinishedPresenting else { return }
+        hasFinishedPresenting = true
+
+        initialNavigation = nil
+
+        Task { @MainActor in
+            Actito.shared.pushUI().delegate?.actito(Actito.shared.pushUI(), didFinishPresentingNotification: self.notification)
+        }
+    }
+
+    internal func finishPresentingIfClosed() {
+        guard viewIfLoaded?.window == nil else { return }
+        finishPresenting()
+    }
+
+    internal func consumeInitialNavigation(_ navigation: WKNavigation?) -> Bool {
+        guard let initialNavigation, navigation === initialNavigation else { return false }
+
+        self.initialNavigation = nil
+        return true
     }
 
     @objc internal func dismissViewController() {

@@ -18,14 +18,6 @@ public class ActitoMapViewController: ActitoBaseNotificationViewController {
         mapView.showAnnotations(mapView.annotations, animated: true)
     }
 
-    override public func viewDidDisappear(_ animated: Bool) {
-        super.viewDidDisappear(animated)
-
-        DispatchQueue.main.async {
-            Actito.shared.pushUI().delegate?.actito(Actito.shared.pushUI(), didFinishPresentingNotification: self.notification)
-        }
-    }
-
     private func setupViews() {
         mapView = MKMapView()
         mapView.translatesAutoresizingMaskIntoConstraints = false
