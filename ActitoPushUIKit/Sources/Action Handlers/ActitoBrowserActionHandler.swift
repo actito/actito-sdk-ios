@@ -14,7 +14,15 @@ public class ActitoBrowserActionHandler: ActitoBaseActionHandler {
             let urlScheme = url.scheme,
             Bundle.main.getSupportedUrlSchemes().contains(urlScheme) || UIApplication.shared.canOpenURL(url)
         {
-            UIApplication.shared.open(url, options: [:]) { _ in
+            UIApplication.shared.open(url, options: [:]) { success in
+                guard success else {
+                    Task { @MainActor in
+                        Actito.shared.pushUI().delegate?.actito(Actito.shared.pushUI(), didFailToExecuteAction: self.action, for: self.notification, error: ActionError.invalidUrl)
+                    }
+
+                    return
+                }
+
                 DispatchQueue.main.async {
                     Actito.shared.pushUI().delegate?.actito(Actito.shared.pushUI(), didExecuteAction: self.action, for: self.notification)
                 }

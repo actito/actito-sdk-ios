@@ -72,12 +72,15 @@ internal class ActitoUrlSchemeController: ActitoNotificationPresenter {
             return
         }
 
-        DispatchQueue.main.async {
-            Actito.shared.pushUI().delegate?.actito(Actito.shared.pushUI(), didPresentNotification: self.notification)
-        }
-
-        UIApplication.shared.open(url, options: [:]) { _ in
+        UIApplication.shared.open(url, options: [:]) { success in
             DispatchQueue.main.async {
+                guard success else {
+                    logger.warning("Failed to open the deep link.")
+                    Actito.shared.pushUI().delegate?.actito(Actito.shared.pushUI(), didFailToPresentNotification: self.notification)
+                    return
+                }
+
+                Actito.shared.pushUI().delegate?.actito(Actito.shared.pushUI(), didPresentNotification: self.notification)
                 Actito.shared.pushUI().delegate?.actito(Actito.shared.pushUI(), didFinishPresentingNotification: self.notification)
             }
         }

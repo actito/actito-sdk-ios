@@ -39,13 +39,14 @@ public class ActitoUrlViewController: ActitoBaseNotificationViewController {
 
         webViewProgressObserver = nil
 
+        guard isBeingClosed else {
+            webView.pauseAllMediaPlayback()
+            return
+        }
+
         // NOTE: Loading a blank view to prevent the videos from continuing
         // playing after dismissing the view controller.
         webView.load(URLRequest(url: URL(string: "about:blank")!))
-
-        DispatchQueue.main.async {
-            Actito.shared.pushUI().delegate?.actito(Actito.shared.pushUI(), didFinishPresentingNotification: self.notification)
-        }
     }
 
     private func setupViews() {
@@ -112,7 +113,7 @@ public class ActitoUrlViewController: ActitoBaseNotificationViewController {
             return
         }
 
-        webView.load(URLRequest(url: url))
+        initialNavigation = webView.load(URLRequest(url: url))
     }
 }
 
@@ -169,7 +170,9 @@ extension ActitoUrlViewController: WKNavigationDelegate, WKUIDelegate {
         }
     }
 
-    public func webView(_: WKWebView, didFail _: WKNavigation!, withError _: Error) {
+    public func webView(_: WKWebView, didFail navigation: WKNavigation!, withError _: Error) {
+        guard consumeInitialNavigation(navigation) else { return }
+
         DispatchQueue.main.async {
             Actito.shared.pushUI().delegate?.actito(Actito.shared.pushUI(), didFailToPresentNotification: self.notification)
         }
@@ -178,7 +181,9 @@ extension ActitoUrlViewController: WKNavigationDelegate, WKUIDelegate {
         progressView.removeFromSuperview()
     }
 
-    public func webView(_: WKWebView, didFailProvisionalNavigation _: WKNavigation!, withError _: Error) {
+    public func webView(_: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError _: Error) {
+        guard consumeInitialNavigation(navigation) else { return }
+
         DispatchQueue.main.async {
             Actito.shared.pushUI().delegate?.actito(Actito.shared.pushUI(), didFailToPresentNotification: self.notification)
         }
@@ -187,7 +192,9 @@ extension ActitoUrlViewController: WKNavigationDelegate, WKUIDelegate {
         progressView.removeFromSuperview()
     }
 
-    public func webView(_: WKWebView, didFinish _: WKNavigation!) {
+    public func webView(_: WKWebView, didFinish navigation: WKNavigation!) {
+        guard consumeInitialNavigation(navigation) else { return }
+
         DispatchQueue.main.async {
             Actito.shared.pushUI().delegate?.actito(Actito.shared.pushUI(), didPresentNotification: self.notification)
         }
