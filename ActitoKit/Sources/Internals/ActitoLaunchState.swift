@@ -9,6 +9,7 @@ internal enum ActitoLaunchState: Int {
     case configured
     case launching
     case ready
+    case unlaunching
 }
 
 extension ActitoLaunchState: Comparable {
