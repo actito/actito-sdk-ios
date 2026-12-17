@@ -352,6 +352,11 @@ public final class ActitoGeo: NSObject, CLLocationManagerDelegate {
             return
         }
 
+        guard hasLocationServicesEnabled else {
+            logger.debug("Location services were disabled meanwhile. Skipping the location update.")
+            return
+        }
+
         guard let placemark = placemarks.first,
               let device = Actito.shared.device().currentDevice
         else {
@@ -391,6 +396,11 @@ public final class ActitoGeo: NSObject, CLLocationManagerDelegate {
 
             let regions = response.regions
                 .map { $0.toModel() }
+
+            guard hasLocationServicesEnabled else {
+                logger.debug("Location services were disabled meanwhile. Skipping the region monitoring.")
+                return
+            }
 
             monitorRegions(regions)
         } catch {
@@ -1155,6 +1165,11 @@ public final class ActitoGeo: NSObject, CLLocationManagerDelegate {
     }
 
     private func updateBluetoothState(enabled: Bool) {
+        guard hasLocationServicesEnabled else {
+            logger.debug("Location services are disabled. Skipping the bluetooth state update.")
+            return
+        }
+
         guard let device = Actito.shared.device().currentDevice else {
             logger.warning("Cannot update bluetooth state when no device is configured.")
             return
@@ -1170,6 +1185,11 @@ public final class ActitoGeo: NSObject, CLLocationManagerDelegate {
                     try await ActitoRequest.Builder()
                         .put("/push/\(device.id)", body: payload)
                         .response()
+
+                    guard self.hasLocationServicesEnabled, Actito.shared.device().currentDevice?.id == device.id else {
+                        logger.debug("Discarding the bluetooth state update: location services were disabled or the device was removed meanwhile.")
+                        return
+                    }
 
                     logger.debug("Bluetooth state updated.")
                     self.hasBluetoothEnabled = enabled

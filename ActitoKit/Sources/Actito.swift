@@ -63,6 +63,7 @@ public final class Actito {
     /// Indicates whether Actito is ready.
     ///
     /// This property returns `true` once the SDK has completed the initialization process and is ready for use.
+    /// It returns `false` again as soon as ``unlaunch()`` starts, before the device is removed.
     public var isReady: Bool {
         state == .ready
     }
@@ -221,6 +222,11 @@ public final class Actito {
             configure()
         }
 
+        if state == .unlaunching {
+            logger.warning("Actito is un-launching. Cannot launch until it has finished.")
+            throw ActitoError.notReady
+        }
+
         if state > .configured {
             logger.warning("Actito has already been launched. Skipping...")
             return
@@ -342,30 +348,43 @@ public final class Actito {
     /// This method shuts down the SDK, removing all data, both locally and remotely in
     /// the servers. It destroys all the device's data permanently.
     public func unlaunch() async throws {
+        if state == .unlaunching {
+            logger.warning("Actito is already un-launching.")
+            throw ActitoError.notReady
+        }
+
         guard isReady else {
             logger.warning("Cannot un-launch Actito before it has been launched.")
             return
         }
 
-        logger.info("Un-launching Actito.")
-        await Actito.shared.session().unlaunch()
+        state = .unlaunching
 
-        // Loop all possible modules and un-launch the available ones.
-        for module in ActitoInternals.Module.allCases.reversed() {
-            if let instance = module.klass?.instance {
-                logger.debug("Un-launching module: \(module)")
+        do {
+            logger.info("Un-launching Actito.")
+            await Actito.shared.session().unlaunch()
 
-                do {
-                    try await instance.unlaunch()
-                } catch {
-                    logger.debug("Failed to un-launch '\(module)'.", error: error)
-                    throw error
+            // Loop all possible modules and un-launch the available ones.
+            for module in ActitoInternals.Module.allCases.reversed() {
+                if let instance = module.klass?.instance {
+                    logger.debug("Un-launching module: \(module)")
+
+                    do {
+                        try await instance.unlaunch()
+                    } catch {
+                        logger.debug("Failed to un-launch '\(module)'.", error: error)
+                        throw error
+                    }
                 }
             }
-        }
 
-        logger.debug("Removing device.")
-        try await self.device().delete()
+            logger.debug("Removing device.")
+            try await self.device().delete()
+        } catch {
+            logger.warning("Failed to un-launch Actito. It remains launched.")
+            state = .ready
+            throw error
+        }
 
         logger.info("Un-launched Actito.")
         self.state = .configured
