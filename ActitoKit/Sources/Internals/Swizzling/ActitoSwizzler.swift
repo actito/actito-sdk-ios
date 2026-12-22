@@ -6,6 +6,9 @@ import UIKit
 
 // private typealias ApplicationDidBecomeActive = @convention(c) (Any, Selector, UIApplication) -> Void
 // private typealias ApplicationWillResignActive = @convention(c) (Any, Selector, UIApplication) -> Void
+private typealias RespondsToSelector = @convention(c) (AnyObject, Selector, Selector) -> Bool
+private typealias ObjectClass = @convention(c) (AnyObject, Selector) -> AnyClass?
+private typealias ForwardingTarget = @convention(c) (AnyObject, Selector, Selector) -> AnyObject?
 private typealias ApplicationDidRegisterForRemoteNotificationsWithDeviceToken = @convention(c) (Any, Selector, UIApplication, Data) -> Void
 private typealias ApplicationDidFailToRegisterForRemoteNotificationsWithError = @convention(c) (Any, Selector, UIApplication, Error) -> Void
 private typealias ApplicationDidReceiveRemoteNotification = @convention(c) (Any, Selector, UIApplication, [AnyHashable: Any], @escaping (UIBackgroundFetchResult) -> Void) -> Void
@@ -39,12 +42,50 @@ public class ActitoSwizzler: NSProxy {
         createAPNSMethodImplementations()
     }()
 
+    // Read from respondsToSelector:, which runs on any thread.
+    nonisolated private static let remoteNotificationSelectors: [Selector] = [
+        #selector(application(_:didRegisterForRemoteNotificationsWithDeviceToken:)),
+        #selector(application(_:didFailToRegisterForRemoteNotificationsWithError:)),
+        #selector(application(_:didReceiveRemoteNotification:fetchCompletionHandler:)),
+    ]
+
+    private static var launchObserver: NSObjectProtocol?
+
     public static func setup(withRemoteNotifications: Bool = false) {
+        // The App Delegate isn't set yet when Actito is configured in a SwiftUI App's initializer. Retry after launch.
+        guard UIApplication.shared.delegate != nil else {
+            deferSetupUntilLaunch(withRemoteNotifications: withRemoteNotifications)
+            return
+        }
+
         // Let the property be initialized and run its block.
         _ = runOnce
 
         if withRemoteNotifications {
             _ = runOnceRemoteNotifications
+        }
+    }
+
+    private static func deferSetupUntilLaunch(withRemoteNotifications: Bool) {
+        guard launchObserver == nil else {
+            return
+        }
+
+        logger.debug("The App Delegate is not available yet. Creating the App Delegate Proxy once the application finishes launching.")
+
+        launchObserver = NotificationCenter.default.addObserver(
+            forName: UIApplication.didFinishLaunchingNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            MainActor.assumeIsolated {
+                if let observer = launchObserver {
+                    NotificationCenter.default.removeObserver(observer)
+                    launchObserver = nil
+                }
+
+                setup(withRemoteNotifications: withRemoteNotifications)
+            }
         }
     }
 
@@ -101,8 +142,23 @@ public class ActitoSwizzler: NSProxy {
     ///
     /// - Parameter originalDelegate: The object to which you want to isa swizzle.
     /// - Returns: The new subclass.
-    private static func createSubClass(from originalDelegate: UIApplicationDelegate) -> AnyClass? {
-        let originalClass = type(of: originalDelegate)
+    internal static func createSubClass(from originalDelegate: UIApplicationDelegate) -> AnyClass? {
+        // type(of:) skips classes created at runtime, e.g. by other SDKs' proxies.
+        guard let originalClass = object_getClass(originalDelegate) else {
+            logger.warning("Could not create the App Delegate Proxy. The original class is unavailable.")
+            return nil
+        }
+
+        // Skip a delegate whose class is hidden, e.g. by KVO: replacing that class breaks KVO.
+        guard reportedClass(of: originalDelegate).map(ObjectIdentifier.init) == ObjectIdentifier(originalClass) else {
+            logger.error("""
+            Could not create the App Delegate Proxy. The App Delegate's class is unknown or hidden by a runtime hook, \
+            e.g. because it is observed with KVO. Set the flag 'SWIZZLING_ENABLED' to NO on the ActitoOptions.plist and forward \
+            the App Delegate events to Actito.
+            """)
+            return nil
+        }
+
         let newClassName = "\(originalClass)_\(UUID().uuidString)"
 
         guard NSClassFromString(newClassName) == nil else {
@@ -118,16 +174,18 @@ public class ActitoSwizzler: NSProxy {
 
         // Add ActitoSwizzler's UIApplicationDelegate methods to the subclass and store the real implementations
         // so the invocations can be forwarded to the real ones.
-        createMethodImplementations(in: subClass, withOriginalDelegate: originalDelegate)
+        createMethodImplementations(in: subClass, originalClass: originalClass, originalDelegate: originalDelegate)
 
         // Override the description too so the custom class name will not show up.
         overrideDescription(in: subClass)
 
         // Store the original class in a fake property of the original delegate.
+        // The static type also hides other SDKs' runtime classes from the description.
+        let describedClass: AnyClass = type(of: originalDelegate)
         objc_setAssociatedObject(
             originalDelegate,
             &AssociatedObjectKeys.originalClass,
-            originalClass,
+            describedClass,
             .OBJC_ASSOCIATION_RETAIN_NONATOMIC
         )
 
@@ -154,11 +212,25 @@ public class ActitoSwizzler: NSProxy {
         return subClass
     }
 
+    private static func reportedClass(of object: AnyObject) -> AnyClass? {
+        let selector = NSSelectorFromString("class")
+
+        guard let runtimeClass = object_getClass(object),
+              let method = class_getInstanceMethod(runtimeClass, selector)
+        else {
+            return nil
+        }
+
+        let implementation = unsafeBitCast(method_getImplementation(method), to: ObjectClass.self)
+
+        return implementation(object, selector)
+    }
+
     private static func createMethodImplementations(
         in subClass: AnyClass,
-        withOriginalDelegate originalDelegate: UIApplicationDelegate
+        originalClass: AnyClass,
+        originalDelegate: UIApplicationDelegate
     ) {
-        let originalClass = type(of: originalDelegate)
         var originalImplementationsStore: [String: NSValue] = [:]
 
         //        // For applicationDidBecomeActive:
@@ -221,43 +293,66 @@ public class ActitoSwizzler: NSProxy {
             return
         }
 
-        guard var originalImplementationsStore = objc_getAssociatedObject(
-            originalDelegate,
-            &AssociatedObjectKeys.originalImplementations
-        ) as? [String: NSValue] else {
-            logger.error("Could not proxy APNS methods. The original implementations store was nil.")
+        proxyRemoteNotificationMethods(in: subClass, for: originalDelegate)
+
+        // Let UIKit refresh the respondsToSelector: answers it cached when the delegate was set.
+        reassignAppDelegate()
+    }
+
+    /// Adds the remote notification methods to the App Delegate subclass. They notify the interceptors, then call the
+    /// App Delegate's previous implementation or, for SwiftUI, the adaptor's.
+    internal static func proxyRemoteNotificationMethods(in subClass: AnyClass, for delegate: UIApplicationDelegate) {
+        guard let originalClass = class_getSuperclass(subClass) else {
+            logger.error("Could not proxy APNS methods. The original class was nil.")
             return
         }
 
-        // For application:didRegisterForRemoteNotificationsWithDeviceToken:
-        proxyInstanceMethod(
-            toClass: subClass,
-            withSelector: #selector(application(_:didRegisterForRemoteNotificationsWithDeviceToken:)),
-            fromClass: ActitoSwizzler.self,
-            fromSelector: #selector(application(_:didRegisterForRemoteNotificationsWithDeviceToken:)),
-            withOriginalClass: type(of: originalDelegate),
-            storeOriginalImplementationInto: &originalImplementationsStore
+        var originalImplementationsStore = objc_getAssociatedObject(
+            delegate,
+            &AssociatedObjectKeys.originalImplementations
+        ) as? [String: NSValue] ?? [:]
+
+        for selector in remoteNotificationSelectors {
+            proxyInstanceMethod(
+                toClass: subClass,
+                withSelector: selector,
+                fromClass: ActitoSwizzler.self,
+                fromSelector: selector,
+                withOriginalClass: originalClass,
+                storeOriginalImplementationInto: &originalImplementationsStore
+            )
+        }
+
+        objc_setAssociatedObject(
+            delegate,
+            &AssociatedObjectKeys.originalImplementations,
+            originalImplementationsStore,
+            .OBJC_ASSOCIATION_RETAIN_NONATOMIC
         )
 
-        // For application:didFailToRegisterForRemoteNotificationsWithError:
-        proxyInstanceMethod(
-            toClass: subClass,
-            withSelector: #selector(application(_:didFailToRegisterForRemoteNotificationsWithError:)),
-            fromClass: ActitoSwizzler.self,
-            fromSelector: #selector(application(_:didFailToRegisterForRemoteNotificationsWithError:)),
-            withOriginalClass: type(of: originalDelegate),
-            storeOriginalImplementationInto: &originalImplementationsStore
-        )
+        // SwiftUI's App Delegate would hide the added methods from UIKit's respondsToSelector: checks.
+        overrideRespondsToSelector(in: subClass, originalClass: originalClass)
+    }
 
-        // For application:didReceiveRemoteNotification:fetchCompletionHandler:
-        proxyInstanceMethod(
-            toClass: subClass,
-            withSelector: #selector(application(_:didReceiveRemoteNotification:fetchCompletionHandler:)),
-            fromClass: ActitoSwizzler.self,
-            fromSelector: #selector(application(_:didReceiveRemoteNotification:fetchCompletionHandler:)),
-            withOriginalClass: type(of: originalDelegate),
-            storeOriginalImplementationInto: &originalImplementationsStore
-        )
+    private static func overrideRespondsToSelector(in subClass: AnyClass, originalClass: AnyClass) {
+        let selector = #selector(NSObject.responds(to:))
+
+        guard let originalMethod = class_getInstanceMethod(originalClass, selector) else {
+            logger.error("Could not proxy APNS methods. The original respondsToSelector: implementation was nil.")
+            return
+        }
+
+        let originalImplementation = unsafeBitCast(method_getImplementation(originalMethod), to: RespondsToSelector.self)
+
+        // Not main actor isolated: respondsToSelector: can be called from any thread.
+        let implementation: @convention(block) @Sendable (AnyObject, Selector) -> Bool = { object, aSelector in
+            remoteNotificationSelectors.contains(aSelector) ||
+                originalImplementation(object, #selector(NSObject.responds(to:)), aSelector)
+        }
+
+        if !class_addMethod(subClass, selector, imp_implementationWithBlock(implementation), method_getTypeEncoding(originalMethod)) {
+            logger.warning("Could not override respondsToSelector: as it already exists in the destination class.")
+        }
     }
 
     private static func overrideDescription(in subClass: AnyClass) {
@@ -334,6 +429,36 @@ public class ActitoSwizzler: NSProxy {
         return unsafeBitCast(pointerValue, to: T.self)
     }
 
+    /// Returns the App Delegate's previous implementation or, when it has none, its forwarding target's, like SwiftUI's
+    /// adaptor. The target must implement the method itself, which rules out forwarding loops.
+    private static func originalMethod<T>(for selector: Selector, object: Any) -> (receiver: Any, implementation: T)? {
+        if let implementation: T = originalMethodImplementation(for: selector, object: object) {
+            return (object, implementation)
+        }
+
+        // Use the runtime: self is statically an ActitoSwizzler, which isn't an NSObject.
+        let object = object as AnyObject
+        let forwardingSelector = #selector(NSObject.forwardingTarget(for:))
+
+        guard let objectClass = object_getClass(object),
+              let forwardingMethod = class_getInstanceMethod(objectClass, forwardingSelector)
+        else {
+            return nil
+        }
+
+        let forwardingTarget = unsafeBitCast(method_getImplementation(forwardingMethod), to: ForwardingTarget.self)
+
+        guard let target = forwardingTarget(object, forwardingSelector, selector),
+              target !== object,
+              let targetClass = object_getClass(target),
+              let method = class_getInstanceMethod(targetClass, selector)
+        else {
+            return nil
+        }
+
+        return (target, unsafeBitCast(method_getImplementation(method), to: T.self))
+    }
+
     @objc private func originalDescription() -> String {
         guard
             let originalClass = objc_getAssociatedObject(self, &AssociatedObjectKeys.originalClass) as? AnyClass
@@ -383,10 +508,12 @@ extension ActitoSwizzler {
         }
 
         let selector = #selector(application(_:didRegisterForRemoteNotificationsWithDeviceToken:))
-        let originalImplementation: ApplicationDidRegisterForRemoteNotificationsWithDeviceToken? =
-        ActitoSwizzler.originalMethodImplementation(for: selector, object: self)
+        let original: (receiver: Any, implementation: ApplicationDidRegisterForRemoteNotificationsWithDeviceToken)? =
+            ActitoSwizzler.originalMethod(for: selector, object: self)
 
-        originalImplementation?(self, selector, application, deviceToken)
+        if let original {
+            original.implementation(original.receiver, selector, application, deviceToken)
+        }
     }
 
     @objc private func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: Error) {
@@ -395,22 +522,38 @@ extension ActitoSwizzler {
         }
 
         let selector = #selector(application(_:didFailToRegisterForRemoteNotificationsWithError:))
-        let originalImplementation: ApplicationDidFailToRegisterForRemoteNotificationsWithError? =
-        ActitoSwizzler.originalMethodImplementation(for: selector, object: self)
+        let original: (receiver: Any, implementation: ApplicationDidFailToRegisterForRemoteNotificationsWithError)? =
+            ActitoSwizzler.originalMethod(for: selector, object: self)
 
-        originalImplementation?(self, selector, application, error)
+        if let original {
+            original.implementation(original.receiver, selector, application, error)
+        }
     }
 
     @objc private func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any], fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void) {
-        ActitoSwizzler.interceptors.forEach { _, interceptor in
-            interceptor.application?(application, didReceiveRemoteNotification: userInfo, fetchCompletionHandler: completionHandler)
+        let selector = #selector(application(_:didReceiveRemoteNotification:fetchCompletionHandler:))
+        let original: (receiver: Any, implementation: ApplicationDidReceiveRemoteNotification)? =
+            ActitoSwizzler.originalMethod(for: selector, object: self)
+
+        let interceptorCompletionHandler: (UIBackgroundFetchResult) -> Void = { interceptorResult in
+            guard let original else {
+                completionHandler(interceptorResult)
+                return
+            }
+
+            original.implementation(original.receiver, selector, application, userInfo, completionHandler)
         }
 
-        let selector = #selector(application(_:didReceiveRemoteNotification:fetchCompletionHandler:))
-        let originalImplementation: ApplicationDidReceiveRemoteNotification? =
-        ActitoSwizzler.originalMethodImplementation(for: selector, object: self)
+        let interceptorHandler = ActitoSwizzler.interceptors.values
+            .compactMap { $0.application(_:didReceiveRemoteNotification:fetchCompletionHandler:) }
+            .first
 
-        originalImplementation?(self, selector, application, userInfo, completionHandler)
+        guard let interceptorHandler else {
+            interceptorCompletionHandler(.noData)
+            return
+        }
+
+        interceptorHandler(application, userInfo, interceptorCompletionHandler)
     }
 
     @objc private func application(_ application: UIApplication, open url: URL, options: [UIApplication.OpenURLOptionsKey: Any]) -> Bool {
