@@ -519,6 +519,11 @@ public final class ActitoPush {
     private func updateDeviceSubscription(transport: ActitoTransport, token: String?) async throws {
         logger.debug("Updating push subscription.")
 
+        guard Actito.shared.isReady else {
+            logger.warning("Actito is not ready yet.")
+            throw ActitoError.notReady
+        }
+
         guard let device = Actito.shared.device().currentDevice else {
             throw ActitoError.deviceUnavailable
         }
@@ -546,6 +551,11 @@ public final class ActitoPush {
             .put("/push/\(device.id)", body: payload)
             .response()
 
+        guard isCurrentDevice(device.id) else {
+            logger.debug("Discarding the push subscription update: the device was removed or replaced meanwhile.")
+            return
+        }
+
         let subscription = token.map { ActitoPushSubscription(token: $0) }
 
         self.transport = transport
@@ -560,6 +570,11 @@ public final class ActitoPush {
 
     private func updateDeviceNotificationSettings() async throws {
         logger.debug("Updating user notification settings.")
+
+        guard Actito.shared.isReady else {
+            logger.warning("Actito is not ready yet.")
+            throw ActitoError.notReady
+        }
 
         guard let device = Actito.shared.device().currentDevice else {
             throw ActitoError.deviceUnavailable
@@ -581,6 +596,11 @@ public final class ActitoPush {
                 .put("/push/\(device.id)", body: payload)
                 .response()
 
+            guard isCurrentDevice(device.id) else {
+                logger.debug("Discarding the notification settings update: the device was removed or replaced meanwhile.")
+                return
+            }
+
             logger.debug("User notification settings updated.")
             self.allowedUI = allowedUI
 
@@ -590,6 +610,10 @@ public final class ActitoPush {
         }
 
         await ensureLoggedPushRegistration()
+    }
+
+    private func isCurrentDevice(_ deviceId: String) -> Bool {
+        Actito.shared.isReady && Actito.shared.device().currentDevice?.id == deviceId
     }
 
     internal func hasNotificationPermission() async -> Bool {

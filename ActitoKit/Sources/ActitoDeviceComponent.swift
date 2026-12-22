@@ -96,7 +96,7 @@ public final class ActitoDeviceComponent {
             throw ActitoError.notReady
         }
 
-        guard var device = storedDevice else {
+        guard let device = storedDevice else {
             throw ActitoError.deviceUnavailable
         }
 
@@ -109,10 +109,11 @@ public final class ActitoDeviceComponent {
             .put("/push/\(device.id)", body: payload)
             .response()
 
-        device.userId = userId
-        device.userName = userName
-
-        self.storedDevice = device
+        // Update current device properties.
+        updateStoredDevice(device.id) {
+            $0.userId = userId
+            $0.userName = userName
+        }
     }
 
     /// Updates the preferred language setting for the device, with a callback.
@@ -368,7 +369,7 @@ public final class ActitoDeviceComponent {
             .responseDecodable(ActitoInternals.PushAPI.Responses.DoNotDisturb.self)
 
         // Update current device properties.
-        storedDevice?.dnd = response.dnd
+        updateStoredDevice(device.id) { $0.dnd = response.dnd }
 
         return response.dnd
     }
@@ -406,7 +407,7 @@ public final class ActitoDeviceComponent {
             .response()
 
         // Update current device properties.
-        storedDevice?.dnd = dnd
+        updateStoredDevice(device.id) { $0.dnd = dnd }
     }
 
     /// Clears the "Do Not Disturb" (DND) settings for the device, with a callback.
@@ -438,7 +439,7 @@ public final class ActitoDeviceComponent {
             .response()
 
         // Update current device properties.
-        storedDevice?.dnd = nil
+        updateStoredDevice(device.id) { $0.dnd = nil }
     }
 
     /// Fetches the user data associated with the device, with a callback.
@@ -470,7 +471,7 @@ public final class ActitoDeviceComponent {
         let userData = response.userData?.compactMapValues { $0 } ?? [:]
 
         // Update current device properties.
-        storedDevice?.userData = userData
+        updateStoredDevice(device.id) { $0.userData = userData }
 
         return userData
     }
@@ -508,7 +509,7 @@ public final class ActitoDeviceComponent {
             .response()
 
         // Update current device properties.
-        storedDevice?.userData = userData.compactMapValues { $0 }
+        updateStoredDevice(device.id) { $0.userData = userData.compactMapValues { $0 } }
     }
 
     // MARK: - Internal API
@@ -752,9 +753,12 @@ public final class ActitoDeviceComponent {
     }
 
     internal func delete() async throws {
-        // TODO: checkPrerequisites()
+        guard Actito.shared.state == .unlaunching else {
+            logger.warning("The device can only be removed while Actito is un-launching.")
+            throw ActitoError.notReady
+        }
 
-        guard Actito.shared.isReady, let device = storedDevice else {
+        guard let device = storedDevice else {
             throw ActitoError.notReady
         }
 
@@ -764,6 +768,16 @@ public final class ActitoDeviceComponent {
 
         // Remove current device.
         storedDevice = nil
+    }
+
+    private func updateStoredDevice(_ deviceId: String, _ transform: (inout StoredDevice) -> Void) {
+        guard Actito.shared.isReady, var device = storedDevice, device.id == deviceId else {
+            logger.debug("Discarding the local update of device '\(deviceId)': it was removed or replaced meanwhile.")
+            return
+        }
+
+        transform(&device)
+        storedDevice = device
     }
 
     private func updateTimezone() async throws {
@@ -782,7 +796,7 @@ public final class ActitoDeviceComponent {
             .response()
 
         // Update current device properties.
-        storedDevice?.timeZoneOffset = payload.timeZoneOffset
+        updateStoredDevice(device.id) { $0.timeZoneOffset = payload.timeZoneOffset }
     }
 
     private func updateLanguage(_ language: String, region: String) async throws {
@@ -800,8 +814,10 @@ public final class ActitoDeviceComponent {
             .response()
 
         // Update current device properties.
-        storedDevice?.language = payload.language
-        storedDevice?.region = payload.region
+        updateStoredDevice(device.id) {
+            $0.language = payload.language
+            $0.region = payload.region
+        }
     }
 
     private func updateBackgroundAppRefresh() async throws {
@@ -822,7 +838,7 @@ public final class ActitoDeviceComponent {
             .response()
 
         // Update current device properties.
-        storedDevice?.backgroundAppRefresh = payload.backgroundAppRefresh
+        updateStoredDevice(device.id) { $0.backgroundAppRefresh = payload.backgroundAppRefresh }
     }
 
     internal func registerTestDevice(nonce: String) async throws {
