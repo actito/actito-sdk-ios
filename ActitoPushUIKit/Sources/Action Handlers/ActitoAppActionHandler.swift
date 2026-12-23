@@ -19,7 +19,7 @@ public class ActitoAppActionHandler: ActitoBaseActionHandler {
                     return
                 }
 
-                DispatchQueue.main.async {
+                Task { @MainActor in
                     Actito.shared.pushUI().delegate?.actito(Actito.shared.pushUI(), didExecuteAction: self.action, for: self.notification)
                 }
 
@@ -30,7 +30,7 @@ public class ActitoAppActionHandler: ActitoBaseActionHandler {
                 self.dismiss()
             }
         } else {
-            DispatchQueue.main.async {
+            Task { @MainActor in
                 Actito.shared.pushUI().delegate?.actito(Actito.shared.pushUI(), didFailToExecuteAction: self.action, for: self.notification, error: ActionError.unsupportedUrlScheme)
             }
         }

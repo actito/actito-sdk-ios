@@ -140,19 +140,7 @@ public final class ActitoInbox {
 
         do {
             let response = try await fetchRemoteInbox(for: device.id, skip: 0, limit: 1)
-
-            // Keep a cached copy of the current badge.
-            LocalStorage.currentBadge = response.unread
-
-            // Notify the badge update
-            notifyBadgeUpdated(response.unread)
-
-            if Actito.shared.application?.inboxConfig?.autoBadge == true {
-                // Update the application badge.
-                setApplicationBadge(response.unread)
-            } else {
-                logger.debug("Actito auto badge functionality is not enabled. Skipping OS badge update...")
-            }
+            updateBadge(response.unread)
 
             return response.unread
         } catch {
@@ -387,7 +375,7 @@ public final class ActitoInbox {
     // MARK: - Internal API
 
     internal func notifyItemsUpdated(_ items: [ActitoInboxItem]) {
-        DispatchQueue.main.async {
+        Task { @MainActor in
             self.delegate?.actito(self, didUpdateInbox: self.items)
         }
 
@@ -395,11 +383,26 @@ public final class ActitoInbox {
     }
 
     private func notifyBadgeUpdated(_ badge: Int) {
-        DispatchQueue.main.async {
+        Task { @MainActor in
             self.delegate?.actito(self, didUpdateBadge: badge)
         }
 
         _badgeStream.value = badge
+    }
+
+    internal func updateBadge(_ badge: Int) {
+        // Keep a cached copy of the current badge.
+        LocalStorage.currentBadge = badge
+
+        // Notify the badge update
+        notifyBadgeUpdated(badge)
+
+        if Actito.shared.application?.inboxConfig?.autoBadge == true {
+            // Update the application badge.
+            setApplicationBadge(badge)
+        } else {
+            logger.debug("Actito auto badge functionality is not enabled. Skipping OS badge update...")
+        }
     }
 
     private func checkPrerequisites() throws {
@@ -413,12 +416,7 @@ public final class ActitoInbox {
             throw ActitoError.applicationUnavailable
         }
 
-        guard application.services[ActitoApplication.ServiceKey.inbox.rawValue] == true else {
-            logger.warning("Actito inbox functionality is not enabled.")
-            throw ActitoError.serviceUnavailable(service: ActitoApplication.ServiceKey.inbox.rawValue)
-        }
-
-        guard application.inboxConfig?.useInbox == true else {
+        guard application.hasInboxServiceEnabled else {
             logger.warning("Actito inbox functionality is not enabled.")
             throw ActitoError.serviceUnavailable(service: ActitoApplication.ServiceKey.inbox.rawValue)
         }
@@ -511,7 +509,7 @@ public final class ActitoInbox {
         }
     }
 
-    internal func clearNotificationCenter() {
+    private func clearNotificationCenter() {
         logger.debug("Removing all messages from the notification center.")
         UNUserNotificationCenter.current().removeAllDeliveredNotifications()
     }
@@ -656,41 +654,40 @@ public final class ActitoInbox {
             return
         }
 
-        // Wait a bit before checking.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-            Task {
-                // Clear expired items from the notification center.
-                self.removeExpiredItemsFromNotificationCenter()
+        Task {
+            try? await Task.sleep(nanoseconds: 1 * NSEC_PER_SEC)
 
-                guard let device = Actito.shared.device().currentDevice else {
-                    logger.warning("Actito has not been configured yet.")
-                    return
-                }
+            // Clear expired items from the notification center.
+            self.removeExpiredItemsFromNotificationCenter()
 
-                guard !self.cachedItems.isEmpty else {
-                    logger.debug("The inbox is empty. No need to do a full sync.")
-                    return
-                }
+            guard let device = Actito.shared.device().currentDevice else {
+                logger.warning("Actito has not been configured yet.")
+                return
+            }
 
-                do {
-                    let response = try await self.fetchRemoteInbox(for: device.id, skip: 0, limit: 1)
+            guard !self.cachedItems.isEmpty else {
+                logger.debug("The inbox is empty. No need to do a full sync.")
+                return
+            }
 
-                    let total = self.items.count
-                    let unread = self.items.filter { !$0.opened }.count
+            do {
+                let response = try await self.fetchRemoteInbox(for: device.id, skip: 0, limit: 1)
 
-                    if response.count != total || response.unread != unread {
-                        logger.debug("The inbox needs an update. The count/unread don't match with the local data.")
-                        do {
-                            try await self.reloadInbox()
-                        } catch {
-                            logger.error("Failed to reload the inbox.", error: error)
-                        }
-                    } else {
-                        logger.debug("The inbox doesn't need an update. Proceeding as is.")
+                let total = self.items.count
+                let unread = self.items.filter { !$0.opened }.count
+
+                if response.count != total || response.unread != unread {
+                    logger.debug("The inbox needs an update. The count/unread don't match with the local data.")
+                    do {
+                        try await self.reloadInbox()
+                    } catch {
+                        logger.error("Failed to reload the inbox.", error: error)
                     }
-                } catch {
-                    logger.error("Failed to compare the local and remote unread counts.", error: error)
+                } else {
+                    logger.debug("The inbox doesn't need an update. Proceeding as is.")
                 }
+            } catch {
+                logger.error("Failed to compare the local and remote unread counts.", error: error)
             }
         }
     }

@@ -63,7 +63,7 @@ public class ActitoWebViewController: ActitoBaseNotificationViewController {
 
     private func setupContent() {
         guard let content = notification.content.first, let html = content.data as? String else {
-            DispatchQueue.main.async {
+            Task { @MainActor in
                 Actito.shared.pushUI().delegate?.actito(Actito.shared.pushUI(), didFailToPresentNotification: self.notification)
             }
 
@@ -103,7 +103,7 @@ extension ActitoWebViewController: WKNavigationDelegate, WKUIDelegate {
     public func webView(_: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError _: Error) {
         guard consumeInitialNavigation(navigation) else { return }
 
-        DispatchQueue.main.async {
+        Task { @MainActor in
             Actito.shared.pushUI().delegate?.actito(Actito.shared.pushUI(), didFailToPresentNotification: self.notification)
         }
     }
@@ -116,7 +116,7 @@ extension ActitoWebViewController: WKNavigationDelegate, WKUIDelegate {
         if let scheme = url.scheme, Actito.shared.options!.urlSchemes.contains(scheme) {
             handleActitoQueryParameters(for: url)
 
-            DispatchQueue.main.async {
+            Task { @MainActor in
                 Actito.shared.pushUI().delegate?.actito(Actito.shared.pushUI(), didClickURL: url, in: self.notification)
             }
 

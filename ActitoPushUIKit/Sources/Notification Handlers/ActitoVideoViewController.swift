@@ -59,7 +59,7 @@ public class ActitoVideoViewController: ActitoBaseNotificationViewController {
 
     private func setupContent() {
         guard let content = notification.content.first, let data = content.data as? String else {
-            DispatchQueue.main.async {
+            Task { @MainActor in
                 Actito.shared.pushUI().delegate?.actito(Actito.shared.pushUI(), didFailToPresentNotification: self.notification)
             }
 
@@ -77,7 +77,7 @@ public class ActitoVideoViewController: ActitoBaseNotificationViewController {
             initialNavigation = renderHtml5Video(data)
 
         default:
-            DispatchQueue.main.async {
+            Task { @MainActor in
                 Actito.shared.pushUI().delegate?.actito(Actito.shared.pushUI(), didFailToPresentNotification: self.notification)
             }
         }
@@ -207,7 +207,7 @@ extension ActitoVideoViewController: WKNavigationDelegate, WKUIDelegate {
             let scheme = url.scheme,
             Actito.shared.options!.urlSchemes.contains(scheme)
         {
-            DispatchQueue.main.async {
+            Task { @MainActor in
                 Actito.shared.pushUI().delegate?.actito(Actito.shared.pushUI(), didClickURL: url, in: self.notification)
             }
 
@@ -236,7 +236,7 @@ extension ActitoVideoViewController: WKNavigationDelegate, WKUIDelegate {
     public func webView(_: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError _: Error) {
         guard consumeInitialNavigation(navigation) else { return }
 
-        DispatchQueue.main.async {
+        Task { @MainActor in
             Actito.shared.pushUI().delegate?.actito(Actito.shared.pushUI(), didFailToPresentNotification: self.notification)
         }
     }

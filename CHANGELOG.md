@@ -3,11 +3,14 @@
 ## Upcoming release
 
 - Add `trackerId` prop to `ActitoNotification` and `ActitoInAppMessage`
+- Reset the inbox badge on unlaunch without a network request
+- Skip the inbox sync during launch when the inbox is disabled
 - Fix Card In-App Message dimensions for landscape orientations in large screens
 - Fix Fullscreen In-App Message gradient update when rotating device  
 - Fix In-App Message presentation view hierarchy
 - Fix callback action Liquid Glass UI when action requests keyboard and camera
 - Fix action replies sending an empty message
+- Fix notification center not being cleared on unlaunch when the inbox module is not used
 - Fix duplicated presentation events for URL, Web View, Video and Pass notifications
 - Report `didPresentNotification` for Web View and Video notifications after their content loads
 - Fix `didFinishPresentingNotification` being reported while a notification is covered by an action
