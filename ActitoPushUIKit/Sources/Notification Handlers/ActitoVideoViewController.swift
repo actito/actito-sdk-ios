@@ -218,7 +218,7 @@ extension ActitoVideoViewController: WKNavigationDelegate, WKUIDelegate {
     }
 
     public func webView(_: WKWebView, didFinish navigation: WKNavigation!) {
-        guard consumeInitialNavigation(navigation) else { return }
+        guard completeInitialNavigation(navigation) else { return }
 
         Task { @MainActor in
             Actito.shared.pushUI().delegate?.actito(Actito.shared.pushUI(), didPresentNotification: self.notification)
@@ -226,7 +226,7 @@ extension ActitoVideoViewController: WKNavigationDelegate, WKUIDelegate {
     }
 
     public func webView(_: WKWebView, didFail navigation: WKNavigation!, withError _: Error) {
-        guard consumeInitialNavigation(navigation) else { return }
+        guard completeInitialNavigation(navigation) else { return }
 
         Task { @MainActor in
             Actito.shared.pushUI().delegate?.actito(Actito.shared.pushUI(), didFailToPresentNotification: self.notification)
@@ -234,7 +234,7 @@ extension ActitoVideoViewController: WKNavigationDelegate, WKUIDelegate {
     }
 
     public func webView(_: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError _: Error) {
-        guard consumeInitialNavigation(navigation) else { return }
+        guard completeInitialNavigation(navigation) else { return }
 
         Task { @MainActor in
             Actito.shared.pushUI().delegate?.actito(Actito.shared.pushUI(), didFailToPresentNotification: self.notification)

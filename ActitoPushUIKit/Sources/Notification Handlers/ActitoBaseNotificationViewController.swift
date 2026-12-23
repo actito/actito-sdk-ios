@@ -8,13 +8,11 @@ import UIKit
 import WebKit
 
 public class ActitoBaseNotificationViewController: UIViewController {
+    public private(set) var theme: ActitoOptions.Theme?
+
     internal var notification: ActitoNotification!
 
     internal var initialNavigation: WKNavigation?
-
-    private var hasFinishedPresenting = false
-
-    public private(set) var theme: ActitoOptions.Theme?
 
     internal private(set) var actionsButton: UIBarButtonItem?
 
@@ -23,6 +21,15 @@ public class ActitoBaseNotificationViewController: UIViewController {
             renderNavigationBarItems()
         }
     }
+
+    internal var isBeingClosed: Bool {
+        isBeingDismissed
+            || isMovingFromParent
+            || navigationController?.isBeingDismissed == true
+            || navigationController?.isMovingFromParent == true
+    }
+
+    private var hasFinishedPresenting = false
 
     override public func viewDidLoad() {
         super.viewDidLoad()
@@ -49,13 +56,6 @@ public class ActitoBaseNotificationViewController: UIViewController {
         }
     }
 
-    internal var isBeingClosed: Bool {
-        isBeingDismissed
-            || isMovingFromParent
-            || navigationController?.isBeingDismissed == true
-            || navigationController?.isMovingFromParent == true
-    }
-
     internal func finishPresenting() {
         guard !hasFinishedPresenting else { return }
         hasFinishedPresenting = true
@@ -72,7 +72,7 @@ public class ActitoBaseNotificationViewController: UIViewController {
         finishPresenting()
     }
 
-    internal func consumeInitialNavigation(_ navigation: WKNavigation?) -> Bool {
+    internal func completeInitialNavigation(_ navigation: WKNavigation?) -> Bool {
         guard let initialNavigation, navigation === initialNavigation else { return false }
 
         self.initialNavigation = nil
