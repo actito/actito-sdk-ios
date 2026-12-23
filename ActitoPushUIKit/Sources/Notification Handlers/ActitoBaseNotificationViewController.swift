@@ -5,11 +5,14 @@
 import ActitoKit
 import ActitoUtilitiesKit
 import UIKit
+import WebKit
 
 public class ActitoBaseNotificationViewController: UIViewController {
+    public private(set) var theme: ActitoOptions.Theme?
+
     internal var notification: ActitoNotification!
 
-    public private(set) var theme: ActitoOptions.Theme?
+    internal var initialNavigation: WKNavigation?
 
     internal private(set) var actionsButton: UIBarButtonItem?
 
@@ -18,6 +21,15 @@ public class ActitoBaseNotificationViewController: UIViewController {
             renderNavigationBarItems()
         }
     }
+
+    internal var isBeingClosed: Bool {
+        isBeingDismissed
+            || isMovingFromParent
+            || navigationController?.isBeingDismissed == true
+            || navigationController?.isMovingFromParent == true
+    }
+
+    private var hasFinishedPresenting = false
 
     override public func viewDidLoad() {
         super.viewDidLoad()
@@ -34,6 +46,37 @@ public class ActitoBaseNotificationViewController: UIViewController {
         } else {
             view.backgroundColor = .systemBackground
         }
+    }
+
+    override public func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+
+        if isBeingClosed {
+            finishPresenting()
+        }
+    }
+
+    internal func finishPresenting() {
+        guard !hasFinishedPresenting else { return }
+        hasFinishedPresenting = true
+
+        initialNavigation = nil
+
+        Task { @MainActor in
+            Actito.shared.pushUI().delegate?.actito(Actito.shared.pushUI(), didFinishPresentingNotification: self.notification)
+        }
+    }
+
+    internal func finishPresentingIfClosed() {
+        guard viewIfLoaded?.window == nil else { return }
+        finishPresenting()
+    }
+
+    internal func completeInitialNavigation(_ navigation: WKNavigation?) -> Bool {
+        guard let initialNavigation, navigation === initialNavigation else { return false }
+
+        self.initialNavigation = nil
+        return true
     }
 
     @objc internal func dismissViewController() {

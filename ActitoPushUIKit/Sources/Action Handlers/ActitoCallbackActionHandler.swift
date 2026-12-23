@@ -123,6 +123,11 @@ public class ActitoCallbackActionHandler: ActitoBaseActionHandler {
               Bundle.main.object(forInfoDictionaryKey: "NSMicrophoneUsageDescription") != nil
         else {
             logger.warning("Missing camera, microphone or photo library permissions. Skipping...")
+
+            Task { @MainActor in
+                Actito.shared.pushUI().delegate?.actito(Actito.shared.pushUI(), didFailToExecuteAction: self.action, for: self.notification, error: nil)
+            }
+
             return
         }
 
@@ -161,6 +166,11 @@ public class ActitoCallbackActionHandler: ActitoBaseActionHandler {
     private func openPhotoLibrary() {
         guard UIImagePickerController.isSourceTypeAvailable(.photoLibrary) else {
             logger.warning("Photo library is not available.")
+
+            Task { @MainActor in
+                Actito.shared.pushUI().delegate?.actito(Actito.shared.pushUI(), didFailToExecuteAction: self.action, for: self.notification, error: nil)
+            }
+
             return
         }
 
